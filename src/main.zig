@@ -1,11 +1,11 @@
 const std = @import("std");
 const lib = @import("zmnet");
 
-const Word = u16;
-const dimensions: usize = 4096;
+const Word = u8;
+const dimensions: usize = 8192;
 const hash_seed: u64 = 0;
 const prng_seed: u64 = 0;
-const max_epochs: usize = 50;
+const max_epochs: usize = 128;
 const train_split_weight: usize = 80;
 const eval_split_weight: usize = 20;
 
@@ -235,7 +235,7 @@ fn saveModel(io: std.Io, allocator: std.mem.Allocator, path: []const u8, classif
 }
 
 fn loadModel(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !Classifier {
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(model_file_len));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(model_file_len + 1));
     defer allocator.free(bytes);
 
     const classifier = try deserializeModel(bytes);
@@ -283,8 +283,8 @@ const Dataset = struct {
     }
 };
 
-fn printLoadingProgress(folder_path: []const u8, loaded_count: usize) void {
-    std.debug.print("\rloading {s}: {d}", .{ folder_path, loaded_count });
+fn printLoadingProgress(folder_path: []const u8, completed_count: usize, total_count: usize) void {
+    std.debug.print("\rloading {s}: {d}/{d}", .{ folder_path, completed_count, total_count });
 }
 
 fn printEpochProgress(epoch_number: usize, mistake_count: usize) void {
@@ -293,6 +293,46 @@ fn printEpochProgress(epoch_number: usize, mistake_count: usize) void {
 
 fn printEvaluationProgress(completed_count: usize, total_count: usize) void {
     std.debug.print("\rtesting: {d}/{d}", .{ completed_count, total_count });
+}
+
+const FileList = struct {
+    arena: std.heap.ArenaAllocator,
+    paths: []const []const u8,
+
+    pub fn deinit(self: *FileList) void {
+        self.arena.deinit();
+    }
+};
+
+const EncodedFolder = struct {
+    file_list: FileList,
+    fingerprints: []Fingerprint,
+
+    pub fn deinit(self: *EncodedFolder, allocator: std.mem.Allocator) void {
+        allocator.free(self.fingerprints);
+        self.file_list.deinit();
+    }
+};
+
+fn collectFilePaths(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir) !FileList {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    errdefer arena.deinit();
+    const arena_allocator = arena.allocator();
+
+    var walker = try directory.walk(allocator);
+    defer walker.deinit();
+
+    var paths: std.ArrayList([]const u8) = .empty;
+    while (try walker.next(io)) |entry| {
+        if (entry.kind != .file) continue;
+        const path_copy = try arena_allocator.dupe(u8, entry.path);
+        try paths.append(arena_allocator, path_copy);
+    }
+
+    return .{
+        .arena = arena,
+        .paths = paths.items,
+    };
 }
 
 fn encodeFile(
@@ -308,6 +348,151 @@ fn encodeFile(
     return try encoder.encode(allocator, bytes);
 }
 
+const EncodeContext = struct {
+    folder_path: []const u8,
+    paths: []const []const u8,
+    fingerprints: []Fingerprint,
+    worker_errors: []?anyerror,
+    next_index: std.atomic.Value(usize),
+    completed_count: std.atomic.Value(usize),
+    failed: std.atomic.Value(bool),
+
+    pub fn claimNextIndex(self: *EncodeContext) ?usize {
+        const index = self.next_index.fetchAdd(1, .monotonic);
+        if (index >= self.paths.len) return null;
+        return index;
+    }
+
+    pub fn markCompleted(self: *EncodeContext) usize {
+        return self.completed_count.fetchAdd(1, .monotonic) + 1;
+    }
+
+    pub fn hasFailed(self: *const EncodeContext) bool {
+        return self.failed.load(.acquire);
+    }
+
+    pub fn recordError(self: *EncodeContext, worker_index: usize, err: anyerror) void {
+        self.worker_errors[worker_index] = err;
+        self.failed.store(true, .release);
+    }
+
+    pub fn firstError(self: *const EncodeContext) ?anyerror {
+        for (self.worker_errors) |maybe_error| {
+            if (maybe_error) |err| return err;
+        }
+        return null;
+    }
+};
+
+fn computeWorkerCount(file_count: usize) usize {
+    if (file_count == 0) return 0;
+    const cpu_count = std.Thread.getCpuCount() catch 1;
+    return @max(1, @min(cpu_count, file_count));
+}
+
+fn encodeWorker(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    directory: std.Io.Dir,
+    shared_encoder: *const Encoder,
+    context: *EncodeContext,
+    worker_index: usize,
+) void {
+    var local_encoder: ?Encoder = null;
+    defer if (local_encoder) |*encoder| encoder.deinit(allocator);
+
+    const encoder: *const Encoder = if (comptime Word == u8)
+        shared_encoder
+    else blk: {
+        local_encoder = Encoder.init(allocator, hash_seed) catch |err| {
+            context.recordError(worker_index, err);
+            return;
+        };
+        break :blk &local_encoder.?;
+    };
+
+    while (!context.hasFailed()) {
+        const file_index = context.claimNextIndex() orelse break;
+        const fingerprint = encodeFile(io, allocator, directory, context.paths[file_index], encoder) catch |err| {
+            context.recordError(worker_index, err);
+            return;
+        };
+        context.fingerprints[file_index] = fingerprint;
+        printLoadingProgress(context.folder_path, context.markCompleted(), context.paths.len);
+    }
+}
+
+fn spawnAndJoinWorkers(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    directory: std.Io.Dir,
+    shared_encoder: *const Encoder,
+    context: *EncodeContext,
+    worker_count: usize,
+) !void {
+    const threads = try allocator.alloc(std.Thread, worker_count);
+    defer allocator.free(threads);
+
+    var spawned_count: usize = 0;
+    errdefer for (threads[0..spawned_count]) |thread| thread.join();
+
+    for (threads, 0..) |*thread, worker_index| {
+        thread.* = try std.Thread.spawn(.{}, encodeWorker, .{
+            io,
+            allocator,
+            directory,
+            shared_encoder,
+            context,
+            worker_index,
+        });
+        spawned_count += 1;
+    }
+
+    for (threads) |thread| {
+        thread.join();
+    }
+}
+
+fn encodeFolderParallel(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    directory: std.Io.Dir,
+    folder_path: []const u8,
+    shared_encoder: *const Encoder,
+) !EncodedFolder {
+    var file_list = try collectFilePaths(io, allocator, directory);
+    errdefer file_list.deinit();
+
+    const fingerprints = try allocator.alloc(Fingerprint, file_list.paths.len);
+    errdefer allocator.free(fingerprints);
+
+    const worker_count = computeWorkerCount(file_list.paths.len);
+    if (worker_count > 0) {
+        const worker_errors = try allocator.alloc(?anyerror, worker_count);
+        defer allocator.free(worker_errors);
+        @memset(worker_errors, null);
+
+        var context: EncodeContext = .{
+            .folder_path = folder_path,
+            .paths = file_list.paths,
+            .fingerprints = fingerprints,
+            .worker_errors = worker_errors,
+            .next_index = std.atomic.Value(usize).init(0),
+            .completed_count = std.atomic.Value(usize).init(0),
+            .failed = std.atomic.Value(bool).init(false),
+        };
+
+        try spawnAndJoinWorkers(io, allocator, directory, shared_encoder, &context, worker_count);
+        if (context.firstError()) |err| return err;
+    }
+
+    std.debug.print("\n", .{});
+    return .{
+        .file_list = file_list,
+        .fingerprints = fingerprints,
+    };
+}
+
 fn loadFolderIntoDataset(
     io: std.Io,
     allocator: std.mem.Allocator,
@@ -320,21 +505,13 @@ fn loadFolderIntoDataset(
     var directory = try std.Io.Dir.cwd().openDir(io, folder_path, .{ .iterate = true });
     defer directory.close(io);
 
-    var walker = try directory.walk(allocator);
-    defer walker.deinit();
+    var encoded = try encodeFolderParallel(io, allocator, directory, folder_path, encoder);
+    defer encoded.deinit(allocator);
 
-    var loaded_count: usize = 0;
-    while (try walker.next(io)) |entry| {
-        if (entry.kind != .file) continue;
-
-        const fingerprint = try encodeFile(io, allocator, directory, entry.path, encoder);
+    for (encoded.fingerprints) |fingerprint| {
         const sample: Sample = .{ .fingerprint = fingerprint, .label = label };
         try dataset.append(allocator, chooseDatasetSplit(random), sample);
-
-        loaded_count += 1;
-        printLoadingProgress(folder_path, loaded_count);
     }
-    std.debug.print("\n", .{});
 }
 
 fn loadDataset(
@@ -362,6 +539,17 @@ fn runTrainingEpoch(classifier: *Classifier, samples: []Sample, random: std.Rand
         }
     }
     return mistake_count;
+}
+
+fn saveModelIfConfigured(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    export_path: ?[]const u8,
+    classifier: *const Classifier,
+) !bool {
+    const path = export_path orelse return false;
+    try saveModel(io, allocator, path, classifier);
+    return true;
 }
 
 fn trainClassifier(classifier: *Classifier, samples: []Sample, random: std.Random) void {
@@ -523,21 +711,17 @@ fn scoreFolder(
     var directory = try std.Io.Dir.cwd().openDir(io, config.folder, .{ .iterate = true });
     defer directory.close(io);
 
-    var walker = try directory.walk(allocator);
-    defer walker.deinit();
+    var encoded = try encodeFolderParallel(io, allocator, directory, config.folder, encoder);
+    defer encoded.deinit(allocator);
 
     var summary: ScoreSummary = .{};
-    while (try walker.next(io)) |entry| {
-        if (entry.kind != .file) continue;
-
-        const fingerprint = try encodeFile(io, allocator, directory, entry.path, encoder);
-        const predicted = classifier.predict(&fingerprint);
+    for (encoded.file_list.paths, encoded.fingerprints) |entry_path, *fingerprint| {
+        const predicted = classifier.predict(fingerprint);
         summary.record(predicted);
-        printFileScore(labelForSign(predicted, config.negative_label, config.positive_label), entry.path);
+        printFileScore(labelForSign(predicted, config.negative_label, config.positive_label), entry_path);
     }
     return summary;
 }
-
 fn runTrainCommand(
     io: std.Io,
     allocator: std.mem.Allocator,
