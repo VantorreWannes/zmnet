@@ -1,3 +1,4 @@
-data/
 .zig-cache/
 zig-out/
+scripts/
+data/
