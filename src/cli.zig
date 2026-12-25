@@ -33,11 +33,32 @@ pub const ParseError = error{
     MissingRequiredFlag,
 };
 
-pub fn parse(args: []const []const u8) ParseError!Command {
-    if (args.len == 0) return error.MissingSubcommand;
+const ArgumentReader = struct {
+    args: []const []const u8,
+    index: usize = 0,
 
-    const subcommand = args[0];
-    const rest = args[1..];
+    fn next(self: *ArgumentReader) ?[]const u8 {
+        if (self.index >= self.args.len) return null;
+        const value = self.args[self.index];
+        self.index += 1;
+        return value;
+    }
+
+    fn takeValue(self: *ArgumentReader) ParseError![]const u8 {
+        return self.next() orelse error.MissingFlagValue;
+    }
+
+    fn takeClassConfig(self: *ArgumentReader) ParseError!ClassConfig {
+        const label = try self.takeValue();
+        const folder = try self.takeValue();
+        return .{ .label = label, .folder = folder };
+    }
+};
+
+pub fn parse(args: []const []const u8) ParseError!Command {
+    var reader = ArgumentReader{ .args = args };
+    const subcommand = reader.next() orelse return error.MissingSubcommand;
+    const rest = args[reader.index..];
 
     if (std.mem.eql(u8, subcommand, "train")) return .{ .train = try parseTrain(rest) };
     if (std.mem.eql(u8, subcommand, "score")) return .{ .score = try parseScore(rest) };
@@ -45,34 +66,23 @@ pub fn parse(args: []const []const u8) ParseError!Command {
 }
 
 fn parseTrain(args: []const []const u8) ParseError!TrainConfig {
+    var reader = ArgumentReader{ .args = args };
     var negative: ?ClassConfig = null;
     var positive: ?ClassConfig = null;
     var import_path: ?[]const u8 = null;
     var export_path: ?[]const u8 = null;
 
-    var index: usize = 0;
-    while (index < args.len) {
-        const arg = args[index];
+    while (reader.next()) |arg| {
         if (std.mem.eql(u8, arg, "--negative")) {
-            if (index + 2 >= args.len) return error.MissingFlagValue;
-            negative = .{ .label = args[index + 1], .folder = args[index + 2] };
-            index += 3;
+            negative = try reader.takeClassConfig();
         } else if (std.mem.eql(u8, arg, "--positive")) {
-            if (index + 2 >= args.len) return error.MissingFlagValue;
-            positive = .{ .label = args[index + 1], .folder = args[index + 2] };
-            index += 3;
+            positive = try reader.takeClassConfig();
         } else if (std.mem.eql(u8, arg, "--import")) {
-            if (index + 1 >= args.len) return error.MissingFlagValue;
-            import_path = args[index + 1];
-            index += 2;
+            import_path = try reader.takeValue();
         } else if (std.mem.eql(u8, arg, "--export")) {
-            if (index + 1 >= args.len) return error.MissingFlagValue;
-            export_path = args[index + 1];
-            index += 2;
-        } else if (std.mem.startsWith(u8, arg, "-")) {
-            return error.UnknownFlag;
+            export_path = try reader.takeValue();
         } else {
-            return error.UnexpectedArgument;
+            return unexpectedArgumentError(arg);
         }
     }
 
@@ -85,34 +95,23 @@ fn parseTrain(args: []const []const u8) ParseError!TrainConfig {
 }
 
 fn parseScore(args: []const []const u8) ParseError!ScoreConfig {
+    var reader = ArgumentReader{ .args = args };
     var import_path: ?[]const u8 = null;
     var folder: ?[]const u8 = null;
     var negative_label: []const u8 = "negative";
     var positive_label: []const u8 = "positive";
 
-    var index: usize = 0;
-    while (index < args.len) {
-        const arg = args[index];
+    while (reader.next()) |arg| {
         if (std.mem.eql(u8, arg, "--import")) {
-            if (index + 1 >= args.len) return error.MissingFlagValue;
-            import_path = args[index + 1];
-            index += 2;
+            import_path = try reader.takeValue();
         } else if (std.mem.eql(u8, arg, "--folder")) {
-            if (index + 1 >= args.len) return error.MissingFlagValue;
-            folder = args[index + 1];
-            index += 2;
+            folder = try reader.takeValue();
         } else if (std.mem.eql(u8, arg, "--negative")) {
-            if (index + 1 >= args.len) return error.MissingFlagValue;
-            negative_label = args[index + 1];
-            index += 2;
+            negative_label = try reader.takeValue();
         } else if (std.mem.eql(u8, arg, "--positive")) {
-            if (index + 1 >= args.len) return error.MissingFlagValue;
-            positive_label = args[index + 1];
-            index += 2;
-        } else if (std.mem.startsWith(u8, arg, "-")) {
-            return error.UnknownFlag;
+            positive_label = try reader.takeValue();
         } else {
-            return error.UnexpectedArgument;
+            return unexpectedArgumentError(arg);
         }
     }
 
@@ -122,6 +121,11 @@ fn parseScore(args: []const []const u8) ParseError!ScoreConfig {
         .negative_label = negative_label,
         .positive_label = positive_label,
     };
+}
+
+fn unexpectedArgumentError(arg: []const u8) ParseError {
+    if (std.mem.startsWith(u8, arg, "-")) return error.UnknownFlag;
+    return error.UnexpectedArgument;
 }
 
 pub fn printUsage(writer: anytype, program_name: []const u8) !void {

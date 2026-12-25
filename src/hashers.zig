@@ -1,46 +1,55 @@
 const std = @import("std");
 
-fn mix64(x: u64) u64 {
-    var z = x +% 0x9E3779B97F4A7C15;
-    z = (z ^ (z >> 30)) *% 0xBF58476D1CE4E5B9;
-    z = (z ^ (z >> 27)) *% 0x94D049BB133111EB;
-    return z ^ (z >> 31);
+const golden_gamma: u64 = 0x9E3779B97F4A7C15;
+const mix_multiplier_1: u64 = 0xBF58476D1CE4E5B9;
+const mix_multiplier_2: u64 = 0x94D049BB133111EB;
+
+fn mix64(value: u64) u64 {
+    var mixed = value +% golden_gamma;
+    mixed = (mixed ^ (mixed >> 30)) *% mix_multiplier_1;
+    mixed = (mixed ^ (mixed >> 27)) *% mix_multiplier_2;
+    return mixed ^ (mixed >> 31);
 }
 
 fn mixIntoU64(comptime Int: type, initial: u64, value: Int) u64 {
     if (@bitSizeOf(Int) <= 64) return mix64(initial ^ @as(u64, value));
-    var acc = initial;
+
+    var state = initial;
     var remaining = value;
     comptime var bits = @bitSizeOf(Int);
     inline while (bits > 0) : (bits -= 64) {
-        acc = mix64(acc ^ @as(u64, @truncate(remaining)));
+        state = mix64(state ^ @as(u64, @truncate(remaining)));
         if (bits > 64) remaining >>= 64;
     }
-    return acc;
+    return state;
 }
 
 fn expandFromU64(comptime Hash: type, state: u64) Hash {
     if (@bitSizeOf(Hash) <= 64) return @truncate(state);
-    var out: Hash = 0;
+
+    var output: Hash = 0;
     var current = state;
     comptime var shift: comptime_int = 0;
     inline while (shift < @bitSizeOf(Hash)) : (shift += 64) {
         current = mix64(current);
-        out |= @as(Hash, current) << shift;
+        output |= @as(Hash, current) << shift;
     }
-    return out;
+    return output;
+}
+
+fn requireUnsignedInt(comptime Int: type, comptime role: []const u8) void {
+    const info = @typeInfo(Int);
+    if (info != .int or info.int.signedness != .unsigned) {
+        @compileError("NumberHasher requires an unsigned integer " ++ role ++ " type, got: " ++ @typeName(Int));
+    }
+    if (@bitSizeOf(Int) == 0) {
+        @compileError(role ++ " bit size must be greater than zero");
+    }
 }
 
 pub fn NumberHasher(comptime Data: type, comptime Hash: type, comptime seed: Data) type {
-    const data_info = @typeInfo(Data);
-    const hash_info = @typeInfo(Hash);
-
-    if (data_info != .int or data_info.int.signedness != .unsigned)
-        @compileError("NumberHasher requires an unsigned integer Data type, got: " ++ @typeName(Data));
-    if (hash_info != .int or hash_info.int.signedness != .unsigned)
-        @compileError("NumberHasher requires an unsigned integer Hash type, got: " ++ @typeName(Hash));
-    if (@bitSizeOf(Data) == 0 or @bitSizeOf(Hash) == 0)
-        @compileError("Data and Hash bit sizes must be greater than zero");
+    requireUnsignedInt(Data, "Data");
+    requireUnsignedInt(Hash, "Hash");
 
     return struct {
         const seed_state: u64 = mixIntoU64(Data, 0, seed);
