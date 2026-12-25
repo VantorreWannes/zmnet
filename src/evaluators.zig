@@ -1,6 +1,8 @@
 const std = @import("std");
 const counters = @import("counters.zig");
 
+const threshold_beta_sq: f64 = 0.0625;
+
 pub const ConfusionMatrix = struct {
     true_negative: usize = 0,
     false_positive: usize = 0,
@@ -18,6 +20,13 @@ pub const ConfusionMatrix = struct {
                 .negative => self.false_negative += 1,
             },
         }
+    }
+
+    pub fn merge(self: *ConfusionMatrix, other: ConfusionMatrix) void {
+        self.true_negative += other.true_negative;
+        self.false_positive += other.false_positive;
+        self.false_negative += other.false_negative;
+        self.true_positive += other.true_positive;
     }
 };
 
@@ -38,6 +47,22 @@ fn safeDiv(numerator: f64, denominator: f64) f64 {
     return if (denominator > 0.0) numerator / denominator else 0.0;
 }
 
+fn matthewsCorrelation(
+    true_negative: f64,
+    false_positive: f64,
+    false_negative: f64,
+    true_positive: f64,
+) f64 {
+    const denominator = @sqrt(
+        (true_positive + false_positive) *
+            (true_positive + false_negative) *
+            (true_negative + false_positive) *
+            (true_negative + false_negative),
+    );
+    const numerator = true_positive * true_negative - false_positive * false_negative;
+    return safeDiv(numerator, denominator);
+}
+
 pub const Metrics = struct {
     accuracy: f64,
     balanced_accuracy: f64,
@@ -56,24 +81,14 @@ pub const Metrics = struct {
         const precision = safeDiv(true_positive, true_positive + false_positive);
         const recall = safeDiv(true_positive, true_positive + false_negative);
         const specificity = safeDiv(true_negative, true_negative + false_positive);
-        const accuracy = safeDiv(true_positive + true_negative, total);
-        const balanced_accuracy = 0.5 * (recall + specificity);
-        const f1 = safeDiv(2.0 * precision * recall, precision + recall);
-        const mcc_denominator = @sqrt(
-            (true_positive + false_positive) *
-                (true_positive + false_negative) *
-                (true_negative + false_positive) *
-                (true_negative + false_negative),
-        );
-        const mcc = safeDiv(true_positive * true_negative - false_positive * false_negative, mcc_denominator);
 
         return .{
-            .accuracy = accuracy,
-            .balanced_accuracy = balanced_accuracy,
+            .accuracy = safeDiv(true_positive + true_negative, total),
+            .balanced_accuracy = 0.5 * (recall + specificity),
             .precision = precision,
             .recall = recall,
-            .f1 = f1,
-            .mcc = mcc,
+            .f1 = safeDiv(2.0 * precision * recall, precision + recall),
+            .mcc = matthewsCorrelation(true_negative, false_positive, false_negative, true_positive),
         };
     }
 };
@@ -94,6 +109,130 @@ pub fn printReport(
     try writer.print("recall:       {d:.2}%\n", .{metrics.recall * 100.0});
     try writer.print("F1:           {d:.4}\n", .{metrics.f1});
     try writer.print("MCC:          {d:.4}\n", .{metrics.mcc});
+}
+
+pub fn evaluateParallel(
+    comptime Predictor: type,
+    comptime Entry: type,
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    predictor: Predictor,
+    entries: []const Entry,
+    worker_count: usize,
+) !ConfusionMatrix {
+    if (entries.len == 0) return .{};
+
+    const workers = @max(1, @min(entries.len, worker_count));
+    const matrices = try allocator.alloc(ConfusionMatrix, workers);
+    defer allocator.free(matrices);
+
+    var group: std.Io.Group = .init;
+    defer group.cancel(io);
+
+    for (0..workers) |worker_index| {
+        const range = shardRange(entries.len, worker_index, workers);
+        group.async(io, EvalTask(Predictor, Entry).run, .{
+            predictor,
+            entries[range[0]..range[1]],
+            &matrices[worker_index],
+        });
+    }
+    try group.await(io);
+
+    var total = ConfusionMatrix{};
+    for (matrices) |partial| {
+        total.merge(partial);
+    }
+    return total;
+}
+
+fn shardRange(total: usize, worker_index: usize, workers: usize) [2]usize {
+    const base = total / workers;
+    const remainder = total % workers;
+    const start = worker_index * base + @min(worker_index, remainder);
+    const len = base + @intFromBool(worker_index < remainder);
+    return .{ start, start + len };
+}
+
+fn EvalTask(comptime Predictor: type, comptime Entry: type) type {
+    return struct {
+        fn run(
+            predictor: Predictor,
+            entries: []const Entry,
+            out: *ConfusionMatrix,
+        ) void {
+            out.* = evaluate(Predictor, Entry, predictor, entries);
+        }
+    };
+}
+
+pub const ScoredEntry = struct {
+    score: f32,
+    sign: counters.Sign,
+};
+
+fn scoreLessThan(_: void, left: ScoredEntry, right: ScoredEntry) bool {
+    return left.score < right.score;
+}
+
+pub fn findBestThreshold(entries: []ScoredEntry) f32 {
+    if (entries.len == 0) return 0.0;
+
+    std.mem.sort(ScoredEntry, entries, {}, scoreLessThan);
+
+    var matrix = ConfusionMatrix{};
+    for (entries) |entry| {
+        switch (entry.sign) {
+            .positive => matrix.true_positive += 1,
+            .negative => matrix.false_positive += 1,
+        }
+    }
+
+    var best_threshold: f32 = 0.0;
+    var best_score: f64 = -2.0;
+
+    for (entries, 0..) |entry, index| {
+        switch (entry.sign) {
+            .positive => {
+                matrix.true_positive -= 1;
+                matrix.false_negative += 1;
+            },
+            .negative => {
+                matrix.false_positive -= 1;
+                matrix.true_negative += 1;
+            },
+        }
+
+        if (index + 1 >= entries.len) continue;
+        const next_score = entries[index + 1].score;
+        if (entry.score == next_score) continue;
+
+        const candidate = 0.5 * (entry.score + next_score);
+        if (candidate < 0.0) continue;
+
+        const metrics = Metrics.fromMatrix(matrix);
+        const f_beta = safeDiv(
+            (1.0 + threshold_beta_sq) * metrics.precision * metrics.recall,
+            threshold_beta_sq * metrics.precision + metrics.recall,
+        );
+        if (f_beta >= best_score) {
+            best_score = f_beta;
+            best_threshold = candidate;
+        }
+    }
+
+    return best_threshold;
+}
+
+test "findBestThreshold picks midpoint maximizing mcc" {
+    var entries = [_]ScoredEntry{
+        .{ .score = 1.5, .sign = .positive },
+        .{ .score = -1.0, .sign = .negative },
+        .{ .score = 0.8, .sign = .positive },
+        .{ .score = 0.2, .sign = .negative },
+    };
+
+    try std.testing.expectEqual(@as(f32, 0.5), findBestThreshold(&entries));
 }
 
 test "ConfusionMatrix record tallies all four outcomes" {
@@ -136,7 +275,7 @@ test "evaluate records predictions across dataset entries" {
 
     var predictor = try Predictor.init(allocator);
     defer predictor.deinit(allocator);
-    predictor.embedding.weights[0] = 1.0;
+    predictor.weights[0] = 1.0;
 
     var positive_sample = try Embedding.initEmpty(allocator);
     defer positive_sample.deinit(allocator);

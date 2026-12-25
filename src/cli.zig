@@ -1,27 +1,24 @@
 const std = @import("std");
 
-pub const ClassConfig = struct {
-    label: []const u8,
-    folder: []const u8,
-};
-
 pub const TrainConfig = struct {
-    negative: ClassConfig,
-    positive: ClassConfig,
-    import_path: ?[]const u8 = null,
-    export_path: ?[]const u8 = null,
+    positive_folder: []const u8,
+    negative_folder: []const u8,
+    model_path: []const u8,
 };
 
-pub const ScoreConfig = struct {
-    import_path: []const u8,
-    folder: []const u8,
-    negative_label: []const u8 = "negative",
-    positive_label: []const u8 = "positive",
+pub const Target = union(enum) {
+    stdin,
+    path: []const u8,
+};
+
+pub const FindConfig = struct {
+    target: Target,
+    model_path: []const u8,
 };
 
 pub const Command = union(enum) {
     train: TrainConfig,
-    score: ScoreConfig,
+    find: FindConfig,
 };
 
 pub const ParseError = error{
@@ -31,104 +28,93 @@ pub const ParseError = error{
     UnexpectedArgument,
     MissingFlagValue,
     MissingRequiredFlag,
+    MissingRequiredArgument,
+};
+
+const ArgumentReader = struct {
+    args: []const []const u8,
+    index: usize = 0,
+
+    fn next(self: *ArgumentReader) ?[]const u8 {
+        if (self.index >= self.args.len) return null;
+        const value = self.args[self.index];
+        self.index += 1;
+        return value;
+    }
+
+    fn takeValue(self: *ArgumentReader) ParseError![]const u8 {
+        return self.next() orelse error.MissingFlagValue;
+    }
 };
 
 pub fn parse(args: []const []const u8) ParseError!Command {
-    if (args.len == 0) return error.MissingSubcommand;
-
-    const subcommand = args[0];
-    const rest = args[1..];
+    var reader = ArgumentReader{ .args = args };
+    const subcommand = reader.next() orelse return error.MissingSubcommand;
+    const rest = args[reader.index..];
 
     if (std.mem.eql(u8, subcommand, "train")) return .{ .train = try parseTrain(rest) };
-    if (std.mem.eql(u8, subcommand, "score")) return .{ .score = try parseScore(rest) };
+    if (std.mem.eql(u8, subcommand, "find")) return .{ .find = try parseFind(rest) };
     return error.UnknownSubcommand;
 }
 
 fn parseTrain(args: []const []const u8) ParseError!TrainConfig {
-    var negative: ?ClassConfig = null;
-    var positive: ?ClassConfig = null;
-    var import_path: ?[]const u8 = null;
-    var export_path: ?[]const u8 = null;
+    var reader = ArgumentReader{ .args = args };
+    var positive_folder: ?[]const u8 = null;
+    var negative_folder: ?[]const u8 = null;
+    var model_path: ?[]const u8 = null;
 
-    var index: usize = 0;
-    while (index < args.len) {
-        const arg = args[index];
-        if (std.mem.eql(u8, arg, "--negative")) {
-            if (index + 2 >= args.len) return error.MissingFlagValue;
-            negative = .{ .label = args[index + 1], .folder = args[index + 2] };
-            index += 3;
-        } else if (std.mem.eql(u8, arg, "--positive")) {
-            if (index + 2 >= args.len) return error.MissingFlagValue;
-            positive = .{ .label = args[index + 1], .folder = args[index + 2] };
-            index += 3;
-        } else if (std.mem.eql(u8, arg, "--import")) {
-            if (index + 1 >= args.len) return error.MissingFlagValue;
-            import_path = args[index + 1];
-            index += 2;
-        } else if (std.mem.eql(u8, arg, "--export")) {
-            if (index + 1 >= args.len) return error.MissingFlagValue;
-            export_path = args[index + 1];
-            index += 2;
+    while (reader.next()) |arg| {
+        if (std.mem.eql(u8, arg, "--model")) {
+            model_path = try reader.takeValue();
         } else if (std.mem.startsWith(u8, arg, "-")) {
             return error.UnknownFlag;
+        } else if (positive_folder == null) {
+            positive_folder = arg;
+        } else if (negative_folder == null) {
+            negative_folder = arg;
         } else {
             return error.UnexpectedArgument;
         }
     }
 
     return .{
-        .negative = negative orelse return error.MissingRequiredFlag,
-        .positive = positive orelse return error.MissingRequiredFlag,
-        .import_path = import_path,
-        .export_path = export_path,
+        .positive_folder = positive_folder orelse return error.MissingRequiredArgument,
+        .negative_folder = negative_folder orelse return error.MissingRequiredArgument,
+        .model_path = model_path orelse return error.MissingRequiredFlag,
     };
 }
 
-fn parseScore(args: []const []const u8) ParseError!ScoreConfig {
-    var import_path: ?[]const u8 = null;
-    var folder: ?[]const u8 = null;
-    var negative_label: []const u8 = "negative";
-    var positive_label: []const u8 = "positive";
+fn parseFind(args: []const []const u8) ParseError!FindConfig {
+    var reader = ArgumentReader{ .args = args };
+    var target: ?Target = null;
+    var model_path: ?[]const u8 = null;
 
-    var index: usize = 0;
-    while (index < args.len) {
-        const arg = args[index];
-        if (std.mem.eql(u8, arg, "--import")) {
-            if (index + 1 >= args.len) return error.MissingFlagValue;
-            import_path = args[index + 1];
-            index += 2;
-        } else if (std.mem.eql(u8, arg, "--folder")) {
-            if (index + 1 >= args.len) return error.MissingFlagValue;
-            folder = args[index + 1];
-            index += 2;
-        } else if (std.mem.eql(u8, arg, "--negative")) {
-            if (index + 1 >= args.len) return error.MissingFlagValue;
-            negative_label = args[index + 1];
-            index += 2;
-        } else if (std.mem.eql(u8, arg, "--positive")) {
-            if (index + 1 >= args.len) return error.MissingFlagValue;
-            positive_label = args[index + 1];
-            index += 2;
+    while (reader.next()) |arg| {
+        if (std.mem.eql(u8, arg, "--model")) {
+            model_path = try reader.takeValue();
+        } else if (std.mem.eql(u8, arg, "-")) {
+            if (target != null) return error.UnexpectedArgument;
+            target = .stdin;
         } else if (std.mem.startsWith(u8, arg, "-")) {
             return error.UnknownFlag;
+        } else if (target == null) {
+            target = .{ .path = arg };
         } else {
             return error.UnexpectedArgument;
         }
     }
 
     return .{
-        .import_path = import_path orelse return error.MissingRequiredFlag,
-        .folder = folder orelse return error.MissingRequiredFlag,
-        .negative_label = negative_label,
-        .positive_label = positive_label,
+        .target = target orelse return error.MissingRequiredArgument,
+        .model_path = model_path orelse return error.MissingRequiredFlag,
     };
 }
 
 pub fn printUsage(writer: anytype, program_name: []const u8) !void {
     try writer.print(
         \\usage:
-        \\  {s} train --negative <label> <folder> --positive <label> <folder> [--import <file>] [--export <file>]
-        \\  {s} score --import <file> --folder <folder> [--negative <label>] [--positive <label>]
+        \\  {s} train <positive_dir> <negative_dir> --model <file>
+        \\  {s} find <path | -> --model <file>
         \\
     , .{ program_name, program_name });
 }
@@ -138,46 +124,45 @@ test "parse rejects missing or unknown subcommand" {
     try std.testing.expectError(error.UnknownSubcommand, parse(&.{"unknown"}));
 }
 
-test "parse parses train command with required and optional flags" {
+test "parse parses train command with positional folders and model flag" {
     const command = try parse(&.{
         "train",
-        "--negative",
-        "clean",
-        "./clean",
-        "--positive",
-        "bad",
         "./bad",
-        "--export",
-        "model.cskf",
+        "./clean",
+        "--model",
+        "model.zmn",
     });
 
-    try std.testing.expectEqualStrings("clean", command.train.negative.label);
-    try std.testing.expectEqualStrings("./clean", command.train.negative.folder);
-    try std.testing.expectEqualStrings("bad", command.train.positive.label);
-    try std.testing.expectEqualStrings("./bad", command.train.positive.folder);
-    try std.testing.expectEqualStrings("model.cskf", command.train.export_path.?);
-    try std.testing.expect(command.train.import_path == null);
+    try std.testing.expectEqualStrings("./bad", command.train.positive_folder);
+    try std.testing.expectEqualStrings("./clean", command.train.negative_folder);
+    try std.testing.expectEqualStrings("model.zmn", command.train.model_path);
 }
 
-test "parse rejects train missing required class" {
+test "parse parses find command with path and stdin" {
+    const with_path = try parse(&.{ "find", "./inbox", "--model", "model.zmn" });
+    try std.testing.expectEqualStrings("./inbox", with_path.find.target.path);
+    try std.testing.expectEqualStrings("model.zmn", with_path.find.model_path);
+
+    const with_stdin = try parse(&.{ "find", "--model", "model.zmn", "-" });
+    try std.testing.expectEqual(Target.stdin, with_stdin.find.target);
+    try std.testing.expectEqualStrings("model.zmn", with_stdin.find.model_path);
+}
+
+test "parse rejects missing required arguments and flags" {
+    try std.testing.expectError(
+        error.MissingRequiredArgument,
+        parse(&.{ "train", "./bad", "--model", "model.zmn" }),
+    );
     try std.testing.expectError(
         error.MissingRequiredFlag,
-        parse(&.{ "train", "--negative", "clean", "./clean" }),
+        parse(&.{ "train", "./bad", "./clean" }),
     );
-}
-
-test "parse parses score command with defaults" {
-    const command = try parse(&.{ "score", "--import", "model.cskf", "--folder", "./inbox" });
-
-    try std.testing.expectEqualStrings("model.cskf", command.score.import_path);
-    try std.testing.expectEqualStrings("./inbox", command.score.folder);
-    try std.testing.expectEqualStrings("negative", command.score.negative_label);
-    try std.testing.expectEqualStrings("positive", command.score.positive_label);
-}
-
-test "parse rejects flags from wrong subcommand" {
     try std.testing.expectError(
-        error.UnknownFlag,
-        parse(&.{ "train", "--folder", "./inbox" }),
+        error.MissingRequiredArgument,
+        parse(&.{ "find", "--model", "model.zmn" }),
+    );
+    try std.testing.expectError(
+        error.MissingRequiredFlag,
+        parse(&.{ "find", "-" }),
     );
 }

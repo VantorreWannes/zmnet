@@ -1,5 +1,4 @@
 const std = @import("std");
-const hashers = @import("hashers.zig");
 
 pub fn ArrayLookupTable(comptime Key: type, comptime Value: type, comptime size: usize) type {
     return struct {
@@ -9,7 +8,6 @@ pub fn ArrayLookupTable(comptime Key: type, comptime Value: type, comptime size:
 
         pub fn init(allocator: std.mem.Allocator) !Self {
             const table = try allocator.alloc(Value, size);
-            errdefer allocator.free(table);
             return .{ .table = table };
         }
 
@@ -20,6 +18,14 @@ pub fn ArrayLookupTable(comptime Key: type, comptime Value: type, comptime size:
 
         pub fn fill(self: *Self, value: Value) void {
             @memset(self.table, value);
+        }
+
+        pub fn values(self: *Self) []Value {
+            return self.table;
+        }
+
+        pub fn constValues(self: *const Self) []const Value {
+            return self.table;
         }
 
         pub inline fn get(self: *const Self, key: Key) Value {
@@ -38,20 +44,12 @@ test "init + deinit" {
     defer lut.deinit(std.testing.allocator);
 }
 
-test "set" {
+test "set and get roundtrip value" {
     const Lut = ArrayLookupTable(u8, u8, 1);
     var lut = try Lut.init(std.testing.allocator);
     defer lut.deinit(std.testing.allocator);
-    lut.set(0, 0);
-    try std.testing.expectEqual(@as(u8, 0), lut.get(0));
-}
-
-test "get" {
-    const Lut = ArrayLookupTable(u8, u8, 1);
-    var lut = try Lut.init(std.testing.allocator);
-    defer lut.deinit(std.testing.allocator);
-    lut.set(0, 0);
-    try std.testing.expectEqual(@as(u8, 0), lut.get(0));
+    lut.set(0, 7);
+    try std.testing.expectEqual(@as(u8, 7), lut.get(0));
 }
 
 test "fill" {
