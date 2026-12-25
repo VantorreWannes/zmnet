@@ -26,17 +26,17 @@ pub fn SignDataset(comptime Value: type) type {
         }
 
         pub fn split(self: Self, allocator: std.mem.Allocator, rng: std.Random, train_percent: u8) ![2]Self {
-            var train = Self.init();
-            errdefer train.deinit(allocator);
-            var eval = Self.init();
-            errdefer eval.deinit(allocator);
+            var train_set = Self.init();
+            errdefer train_set.deinit(allocator);
+            var eval_set = Self.init();
+            errdefer eval_set.deinit(allocator);
 
             for (self.entries.items) |entry| {
-                const target = if (rng.uintLessThan(u8, 100) < train_percent) &train else &eval;
+                const target = if (rng.uintLessThan(u8, 100) < train_percent) &train_set else &eval_set;
                 try target.entries.append(allocator, entry);
             }
 
-            return .{ train, eval };
+            return .{ train_set, eval_set };
         }
     };
 }

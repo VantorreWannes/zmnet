@@ -10,6 +10,7 @@ pub const datasets = @import("datasets.zig");
 pub const evaluators = @import("evaluators.zig");
 pub const collectors = @import("collectors.zig");
 pub const trainers = @import("trainers.zig");
+pub const models = @import("models.zig");
 pub const cli = @import("cli.zig");
 
 test {
@@ -24,5 +25,6 @@ test {
     std.testing.refAllDecls(evaluators);
     std.testing.refAllDecls(collectors);
     std.testing.refAllDecls(trainers);
+    std.testing.refAllDecls(models);
     std.testing.refAllDecls(cli);
 }

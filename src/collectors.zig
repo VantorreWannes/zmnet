@@ -23,16 +23,21 @@ pub fn collectPaths(allocator: std.mem.Allocator, io: std.Io, root_path: []const
     return paths.toOwnedSlice(allocator);
 }
 
-fn lessThan(_: void, left: []const u8, right: []const u8) bool {
+pub fn freePaths(allocator: std.mem.Allocator, paths: [][]u8) void {
+    for (paths) |path| allocator.free(path);
+    allocator.free(paths);
+}
+
+fn pathLessThan(_: void, left: []const u8, right: []const u8) bool {
     return std.mem.order(u8, left, right) == .lt;
 }
 
 pub fn sortPaths(paths: [][]u8) void {
-    std.mem.sort([]u8, paths, {}, lessThan);
+    std.mem.sort([]u8, paths, {}, pathLessThan);
 }
 
-pub fn readAligned(allocator: std.mem.Allocator, io: std.Io, file_path: []const u8) ![]align(32) u8 {
-    return std.Io.Dir.cwd().readFileAllocOptions(io, file_path, allocator, .unlimited, .@"32", null);
+pub fn readFile(allocator: std.mem.Allocator, io: std.Io, file_path: []const u8) ![]u8 {
+    return std.Io.Dir.cwd().readFileAllocOptions(io, file_path, allocator, .unlimited, .@"1", null);
 }
 
 test "sortPaths orders paths lexicographically" {
@@ -64,15 +69,12 @@ test "collectPaths gathers regular files recursively" {
     defer allocator.free(root_path);
 
     const paths = try collectPaths(allocator, io, root_path);
-    defer {
-        for (paths) |path| allocator.free(path);
-        allocator.free(paths);
-    }
+    defer freePaths(allocator, paths);
 
     try std.testing.expectEqual(@as(usize, 2), paths.len);
 }
 
-test "readAligned loads file bytes with 32-byte alignment" {
+test "readFile loads exact file contents" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
 
@@ -84,7 +86,7 @@ test "readAligned loads file bytes with 32-byte alignment" {
     const file_path = try temporary.dir.realPathFileAlloc(io, "sample.bin", allocator);
     defer allocator.free(file_path);
 
-    const bytes = try readAligned(allocator, io, file_path);
+    const bytes = try readFile(allocator, io, file_path);
     defer allocator.free(bytes);
 
     try std.testing.expectEqualStrings("hello", bytes);
