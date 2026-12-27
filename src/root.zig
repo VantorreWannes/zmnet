@@ -1,12 +1,14 @@
 const std = @import("std");
+const hashers = @import("hashers.zig");
 const hashmaps = @import("hashmaps.zig");
 const tokenizers = @import("tokenizers.zig");
-const counters = @import("counters.zig");
-const hashers = @import("hashers.zig");
+const embeddings = @import("embeddings.zig");
+const models = @import("models.zig");
 
 test {
+    std.testing.refAllDecls(hashers);
     std.testing.refAllDecls(hashmaps);
     std.testing.refAllDecls(tokenizers);
-    std.testing.refAllDecls(counters);
-    std.testing.refAllDecls(hashers);
+    std.testing.refAllDecls(embeddings);
+    std.testing.refAllDecls(models);
 }

@@ -2,11 +2,11 @@ const std = @import("std");
  
 inline fn isUnsignedInt(comptime Type: type) bool {
     const info = @typeInfo(Type);
-    return info != .int or info.int.signedness != .unsigned;
+    return info == .int and info.int.signedness == .unsigned;
 }
 
 pub fn WordTokenizer(comptime Word: type) type {
-    if (isUnsignedInt(Word)) @compileError("WordTokenizer requires an unsigned integer Word type, got: " ++ @typeName(Word));
+    if (!isUnsignedInt(Word)) @compileError("WordTokenizer requires an unsigned integer Word type, got: " ++ @typeName(Word));
     if (@sizeOf(Word) == 0) @compileError("Word byte size must be more than zero");
     const word_size = @sizeOf(Word);
 
