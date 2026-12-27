@@ -94,16 +94,20 @@ pub fn TokenEmbedding(comptime Token: type, comptime SignCounter: type, comptime
             var norm_sq: f32 = 0.0;
             for (counter.values()[0..dimensions]) |*slot| {
                 const raw: f32 = @floatCast(slot.*);
+                if (raw == 0.0) continue;
                 const compressed = std.math.copysign(@log2(@abs(raw) + 1.0), raw);
                 norm_sq += compressed * compressed;
                 slot.* = @floatCast(compressed);
             }
             return norm_sq;
         }
-
+        
         fn writeNormalizedWeights(weights: []Weight, counter: *const SignCounter, norm_sq: f32) void {
-            const scale: f32 = if (norm_sq > 0.0) 1.0 / @sqrt(norm_sq) else 0.0;
+            @memset(weights, 0);
+            if (norm_sq == 0.0) return;
+            const scale: f32 = 1.0 / @sqrt(norm_sq);
             for (weights, counter.constValues()[0..dimensions]) |*weight, slot| {
+                if (slot == 0) continue;
                 const compressed: f32 = @floatCast(slot);
                 weight.* = @floatCast(compressed * scale);
             }

@@ -1,5 +1,5 @@
 const std = @import("std");
-const zmnet = @import("zmnet");
+const zmnet = @import("root.zig");
 
 const dimensions = std.math.maxInt(u16);
 const max_epochs = std.math.maxInt(u10);
