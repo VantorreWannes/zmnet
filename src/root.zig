@@ -9,7 +9,8 @@ const datasets = @import("datasets.zig");
 pub const Word = u32;
 pub const Embedding = embeddings.FileEmbedding(Word);
 pub const Scorer = models.ScoringModel(Word);
-pub const Dataset = datasets.LabelDataset(Embedding);
+pub const Dataset = datasets.ValueDataset([]const u8);
+pub const Label = datasets.Label;
 
 test {
     std.testing.refAllDecls(hashers);

@@ -1,12 +1,18 @@
 const std = @import("std");
-const counters = @import("counters.zig");
 
 pub const Label = enum {
     positive,
     negative,
+
+    pub fn fromBool(boolean: bool) Label {
+        return switch (boolean) {
+            true => .positive,
+            false => .negative,
+        };
+    }
 };
 
-pub fn LabelDataset(comptime Value: type) type {
+pub fn ValueDataset(comptime Value: type) type {
     return struct {
         const Self = @This();
 
@@ -30,18 +36,19 @@ pub fn LabelDataset(comptime Value: type) type {
             try self.entries.append(allocator, .{ .value = value, .label = label });
         }
 
-        pub fn split(self: Self, allocator: std.mem.Allocator, rng: std.Random, train_percent: u8) ![2]Self {
-            var train_set = Self.init();
-            errdefer train_set.deinit(allocator);
-            var eval_set = Self.init();
-            errdefer eval_set.deinit(allocator);
+        pub fn split(self: Self, allocator: std.mem.Allocator, random: std.Random, train_percent: u8) ![2]Self {
+            var training_dataset = Self.init();
+            errdefer training_dataset.deinit(allocator);
+            var test_dataset = Self.init();
+            errdefer test_dataset.deinit(allocator);
 
             for (self.entries.items) |entry| {
-                const target = if (rng.uintLessThan(u8, 100) < train_percent) &train_set else &eval_set;
+                const is_training_data = random.uintLessThan(u8, 100) < train_percent;
+                const target = if (is_training_data) &training_dataset else &test_dataset;
                 try target.entries.append(allocator, entry);
             }
 
-            return .{ train_set, eval_set };
+            return .{ training_dataset, test_dataset };
         }
     };
 }

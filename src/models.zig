@@ -31,7 +31,9 @@ pub fn ScoringModel(comptime Word: type) type {
                 @as(f32, @floatFromInt(positives_count)) / @as(f32, @floatFromInt(negatives_count))
             else
                 1.0;
-            return .{ .weights = try Weights.init(allocator), .bias = 0.0, .negative_weight = negative_weight, .positive_weight = positive_weight };
+            return .{ .weights = try Weights.initWithCapacity(
+                allocator, std.math.maxInt(u21),
+            ), .bias = 0.0, .negative_weight = negative_weight, .positive_weight = positive_weight };
         }
 
         pub inline fn deinit(self: *Self, allocator: std.mem.Allocator) void {

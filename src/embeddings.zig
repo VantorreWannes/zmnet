@@ -13,6 +13,7 @@ pub fn FileEmbedding(comptime Word: type) type {
     if (@sizeOf(Word) == 0) @compileError("Word byte size must be more than zero");
     const CountMap = hashmaps.HashValueMap(Word, f32);
     const Tokenizer = tokenizers.WordTokenizer(Word);
+    const word_size = @sizeOf(Word);
 
     return struct {
         const Self = @This();
@@ -20,18 +21,19 @@ pub fn FileEmbedding(comptime Word: type) type {
         counts: CountMap,
         norm_squared: f32,
 
-        inline fn init(allocator: std.mem.Allocator) !Self {
+        inline fn initWithCapacity(allocator: std.mem.Allocator, capacity: usize) !Self {
             return .{
-                .counts = try CountMap.init(allocator),
+                .counts = try CountMap.initWithCapacity(allocator, capacity),
                 .norm_squared = 0,
             };
         }
 
         pub fn initFromSlice(allocator: std.mem.Allocator, slice: []const u8) !Self {
-            var embedding = try Self.init(allocator);
+            const capacity = slice.len / word_size;
+            var embedding = try Self.initWithCapacity(allocator, capacity);
             errdefer embedding.deinit(allocator);
 
-            var tokenizer = try Tokenizer.init(slice);
+            var tokenizer = Tokenizer.init(slice);
             while (tokenizer.next()) |word| try embedding.track(allocator, word);
             embedding.normalize();
             return embedding;

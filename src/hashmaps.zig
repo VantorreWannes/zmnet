@@ -19,9 +19,10 @@ pub fn HashValueMap(comptime Hash: type, comptime Value: type) type {
 
         pub fn initWithCapacity(allocator: std.mem.Allocator, capacity: usize) !Self {
             const keys = try allocator.alloc(?Hash, capacity);
+            @memset(keys, null);
             errdefer allocator.free(keys);
             const data = try allocator.alloc(Value, capacity);
-            return .{ .keys = keys, .data = data, .count = capacity };
+            return .{ .keys = keys, .data = data, .count = 0 };
         }
 
         pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
