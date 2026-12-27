@@ -13,7 +13,6 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/root.zig"),
         .target = cpu_target,
         .optimize = optimize,
-        .link_libc = true,
     });
 
     const wasm_root_mod = b.createModule(.{
@@ -49,13 +48,11 @@ pub fn build(b: *std.Build) void {
         .name = "zmnet",
         .linkage = .static,
         .root_module = root_mod,
-        .use_llvm = true,
     });
 
     const main_bin = b.addExecutable(.{
         .name = "zmnet",
         .root_module = main_mod,
-        .use_llvm = true,
     });
 
     const bench_bin = b.addExecutable(.{
@@ -74,13 +71,11 @@ pub fn build(b: *std.Build) void {
     const root_tests = b.addTest(.{
         .name = "root_tests",
         .root_module = root_mod,
-        .use_llvm = true,
     });
 
     const main_tests = b.addTest(.{
         .name = "main_tests",
         .root_module = main_mod,
-        .use_llvm = true,
     });
 
     // Install
