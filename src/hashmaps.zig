@@ -2,8 +2,9 @@ const std = @import("std");
 
 pub fn HashValueMap(comptime Hash: type, comptime Value: type) type {
     const info = @typeInfo(Hash);
-    comptime if (info != .int or info.int.signedness != .unsigned)
+    if (info != .int or info.int.signedness != .unsigned)
         @compileError("HashValueMap requires an unsigned integer key type, got: " ++ @typeName(Hash));
+    if (@bitSizeOf(Hash) == 0) @compileError("Hash bit size must be more than zero");
 
     return struct {
         const Self = @This();
