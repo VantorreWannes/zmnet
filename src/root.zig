@@ -6,6 +6,11 @@ const embeddings = @import("embeddings.zig");
 const models = @import("models.zig");
 const datasets = @import("datasets.zig");
 
+pub const Word = u32;
+pub const Embedding = embeddings.FileEmbedding(Word);
+pub const Scorer = models.ScoringModel(Word);
+pub const Dataset = datasets.LabelDataset(Embedding);
+
 test {
     std.testing.refAllDecls(hashers);
     std.testing.refAllDecls(hashmaps);

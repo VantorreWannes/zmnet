@@ -6,7 +6,7 @@ pub const Label = enum {
     negative,
 };
 
-pub fn SignDataset(comptime Value: type) type {
+pub fn LabelDataset(comptime Value: type) type {
     return struct {
         const Self = @This();
 
