@@ -13,6 +13,7 @@ pub const Scorer = models.ScoringModel(Word);
 pub const Dataset = datasets.ValueDataset([]const u8);
 pub const Label = datasets.Label;
 pub const Parameters = configs.Parameters;
+pub const Config = configs.Config;
 
 test {
     std.testing.refAllDecls(hashers);
