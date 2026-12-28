@@ -1,10 +1,12 @@
 const std = @import("std");
+const hashers = @import("hashers.zig");
 
 pub fn HashValueMap(comptime Hash: type, comptime Value: type) type {
     const info = @typeInfo(Hash);
     if (info != .int or info.int.signedness != .unsigned)
         @compileError("HashValueMap requires an unsigned integer key type, got: " ++ @typeName(Hash));
     if (@bitSizeOf(Hash) == 0) @compileError("Hash bit size must be more than zero");
+    const Hasher = hashers.NumberHasher(Hash, Hash, 0);
 
     return struct {
         const Self = @This();
@@ -32,11 +34,11 @@ pub fn HashValueMap(comptime Hash: type, comptime Value: type) type {
         }
 
         inline fn shouldGrow(self: *const Self) bool {
-            return self.count * 2 >= self.keys.len;
+            return (self.count + 1) * 4 > self.keys.len * 3;
         }
 
         inline fn slotFor(keys: []?Hash, hash: Hash) usize {
-            var index = hash % keys.len;
+            var index = Hasher.hash(hash) % keys.len;
             while (keys[index] != null and keys[index] != hash)
                 index = (index +% 1) % keys.len;
             return index;

@@ -1,9 +1,6 @@
 const std = @import("std");
 const zmnet = @import("zmnet");
 
-const positive_directory_path = "/home/wannes/Documents/zmnet/data/small/ransomware";
-const negative_directory_path = "/home/wannes/Documents/zmnet/data/small/benignware";
-
 pub fn main(init: std.process.Init) !void {
     const allocator = std.heap.smp_allocator;
     const io = init.io;
@@ -14,85 +11,178 @@ pub fn main(init: std.process.Init) !void {
     var config = try zmnet.Config.initFromParameters(allocator, io, &parameter);
     defer config.deinit(allocator, io);
 
-    //     var path_dataset = zmnet.Dataset.init();
-    //     defer for (path_dataset.entries.items) |entry| allocator.free(entry.value);
-    //     defer path_dataset.deinit(allocator);
-    //
-    //     var positives_count: usize = 0;
-    //     var negatives_count: usize = 0;
-    //
-    //     {
-    //         var directory = try std.Io.Dir.cwd().openDir(io, positive_directory_path, .{ .iterate = true });
-    //         defer directory.close(io);
-    //
-    //         var walker = try directory.walk(allocator);
-    //         defer walker.deinit();
-    //
-    //         while (try walker.next(io)) |entry| {
-    //             if (entry.kind != .file) continue;
-    //             const path = try allocator.dupe(u8, entry.path);
-    //             errdefer allocator.free(path);
-    //             try path_dataset.append(allocator, path, .positive);
-    //             positives_count += 1;
-    //         }
-    //     }
-    //
-    //     {
-    //         var directory = try std.Io.Dir.cwd().openDir(io, negative_directory_path, .{ .iterate = true });
-    //         defer directory.close(io);
-    //
-    //         var walker = try directory.walk(allocator);
-    //         defer walker.deinit();
-    //
-    //         while (try walker.next(io)) |entry| {
-    //             if (entry.kind != .file) continue;
-    //             const path = try allocator.dupe(u8, entry.path);
-    //             errdefer allocator.free(path);
-    //             try path_dataset.append(allocator, path, .negative);
-    //             negatives_count += 1;
-    //         }
-    //     }
-    //
-    //     var prng = std.Random.DefaultPrng.init(0);
-    //     const random = prng.random();
-    //
-    //     const datasets = try path_dataset.split(allocator, random, 80);
-    //
-    //     var model = try zmnet.Scorer.init(allocator, positives_count, negatives_count);
-    //     defer model.deinit(allocator);
-    //
-    //     var count: usize = 0;
-    //
-    //     var positive_directory = try std.Io.Dir.cwd().openDir(io, positive_directory_path, .{ .iterate = true });
-    //     defer positive_directory.close(io);
-    //
-    //     var negative_directory = try std.Io.Dir.cwd().openDir(io, negative_directory_path, .{ .iterate = true });
-    //     defer negative_directory.close(io);
-    //
-    //     {
-    //         const paths = datasets[0];
-    //
-    //         for (paths.entries.items) |entry| {
-    //             std.debug.print("Reading {d}\r", .{count});
-    //             const directory = switch (entry.label) {
-    //                 .positive => positive_directory,
-    //                 .negative => negative_directory,
-    //             };
-    //             const path = entry.value;
-    //             const label = entry.label;
-    //             var read_file_task = io.async(std.Io.Dir.readFileAlloc, .{ directory, io, path, allocator, .unlimited });
-    //             defer _ = read_file_task.cancel(io) catch {};
-    //             const slice = try read_file_task.await(io);
-    //             defer allocator.free(slice);
-    //             std.debug.print("Embedding {d}\r", .{count});
-    //             var embedding = try zmnet.Embedding.initFromSlice(allocator, slice);
-    //             defer embedding.deinit(allocator);
-    //             std.debug.print("Learning {d}\r", .{count});
-    //             switch (label) {
-    //                 .positive => try model.learnPositive(allocator, embedding),
-    //                 .negative => try model.learnNegative(allocator, embedding),
-    //             }
-    //             count += 1;
-    //         }
-    //     }
+    switch (config) {
+        .training => |cfg| {
+            const positive_paths = try collectFilePaths(allocator, io, cfg.positive);
+            defer allocator.free(positive_paths);
+            defer for (positive_paths) |path| allocator.free(path);
+
+            const negative_paths = try collectFilePaths(allocator, io, cfg.negative);
+            defer allocator.free(negative_paths);
+            defer for (negative_paths) |path| allocator.free(path);
+
+            var path_dataset = zmnet.Dataset.init();
+            defer path_dataset.deinit(allocator);
+
+            for (positive_paths) |path| try path_dataset.append(allocator, path, .positive);
+            for (negative_paths) |path| try path_dataset.append(allocator, path, .negative);
+
+            var prng = std.Random.DefaultPrng.init(0);
+            const random = prng.random();
+
+            const datasets = try path_dataset.split(allocator, random, 80);
+
+            var scorer = if (cfg.import) |file|
+                try importScorer(allocator, io, file)
+            else
+                try zmnet.Scorer.init(allocator, positive_paths.len, negative_paths.len);
+            defer scorer.deinit(allocator);
+
+            std.debug.print("Training: ...\r", .{});
+
+            try learnEpoch(allocator, io, cfg, &scorer, datasets[0].entries.items);
+            if (cfg.@"export") |file| try exportScorer(io, file, &scorer);
+            std.debug.print("Testing: ...\r", .{});
+            const matrix = try testEpoch(allocator, io, cfg, &scorer, datasets[1].entries.items);
+            std.debug.print("True Positives: {d}\n", .{matrix.true_positive});
+            std.debug.print("False Positives: {d}\n", .{matrix.false_positive});
+            std.debug.print("True Negatives: {d}\n", .{matrix.true_negative});
+            std.debug.print("False Negatives: {d}\n", .{matrix.false_negative});
+        },
+        .finding => {},
+    }
+}
+
+fn collectFilePaths(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir) ![][]u8 {
+    var collection: std.ArrayList([]u8) = .empty;
+    defer collection.deinit(allocator);
+    errdefer for (collection.items) |path| allocator.free(path);
+
+    var walker = try directory.walk(allocator);
+    defer walker.deinit();
+
+    while (try walker.next(io)) |entry| {
+        if (entry.kind != .file) continue;
+        const path = try allocator.dupe(u8, entry.path);
+        errdefer allocator.free(path);
+        try collection.append(allocator, path);
+    }
+
+    return try collection.toOwnedSlice(allocator);
+}
+
+fn embedFile(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, path: []const u8) !zmnet.Embedding {
+    const slice = try directory.readFileAlloc(io, path, allocator, .unlimited);
+    defer allocator.free(slice);
+    return try zmnet.Embedding.initFromSlice(allocator, slice);
+}
+
+fn learnEmbedding(allocator: std.mem.Allocator, scorer: *zmnet.Scorer, embedding: *const zmnet.Embedding, label: zmnet.Label) !void {
+    switch (label) {
+        .positive => try scorer.learnPositive(allocator, embedding),
+        .negative => try scorer.learnNegative(allocator, embedding),
+    }
+}
+
+fn learnEpoch(allocator: std.mem.Allocator, io: std.Io, cfg: zmnet.TrainingConfig, scorer: *zmnet.Scorer, entries: []const zmnet.Entry) !void {
+    for (entries) |entry| {
+        const directory = switch (entry.label) {
+            .positive => cfg.positive,
+            .negative => cfg.negative,
+        };
+        var embedding = try embedFile(allocator, io, directory, entry.value);
+        defer embedding.deinit(allocator);
+        try learnEmbedding(allocator, scorer, &embedding, entry.label);
+    }
+}
+
+pub const ConfusionMatrix = struct {
+    true_negative: usize,
+    false_positive: usize,
+    false_negative: usize,
+    true_positive: usize,
+
+    pub fn init() ConfusionMatrix {
+        return .{
+            .true_negative = 0,
+            .false_positive = 0,
+            .false_negative = 0,
+            .true_positive = 0,
+        };
+    }
+
+    pub fn record(self: *ConfusionMatrix, actual: zmnet.Label, predicted: zmnet.Label) void {
+        switch (actual) {
+            .negative => switch (predicted) {
+                .negative => self.true_negative += 1,
+                .positive => self.false_positive += 1,
+            },
+            .positive => switch (predicted) {
+                .positive => self.true_positive += 1,
+                .negative => self.false_negative += 1,
+            },
+        }
+    }
+};
+
+pub fn testEpoch(allocator: std.mem.Allocator, io: std.Io, cfg: zmnet.TrainingConfig, scorer: *zmnet.Scorer, entries: []const zmnet.Entry) !ConfusionMatrix {
+    var matrix = ConfusionMatrix.init();
+    for (entries) |entry| {
+        const directory = switch (entry.label) {
+            .positive => cfg.positive,
+            .negative => cfg.negative,
+        };
+        var embedding = try embedFile(allocator, io, directory, entry.value);
+        defer embedding.deinit(allocator);
+        const score = scorer.score(&embedding);
+        const predicted_label = if (score > 0.0) zmnet.Label.positive else zmnet.Label.negative;
+        matrix.record(entry.label, predicted_label);
+    }
+    return matrix;
+}
+
+fn exportScorer(io: std.Io, file: std.Io.File, scorer: *const zmnet.Scorer) !void {
+    const header = [3]f32{ scorer.bias, scorer.negative_weight, scorer.positive_weight };
+    var meta: [16]u8 = undefined;
+    std.mem.writeInt(u64, meta[0..8], scorer.weights.count, .little);
+    std.mem.writeInt(u64, meta[8..16], scorer.weights.keys.len, .little);
+
+    try file.writeStreamingAll(io, std.mem.asBytes(&header));
+    try file.writeStreamingAll(io, &meta);
+    try file.writeStreamingAll(io, std.mem.sliceAsBytes(scorer.weights.keys));
+    try file.writeStreamingAll(io, std.mem.sliceAsBytes(scorer.weights.data));
+}
+
+fn importScorer(allocator: std.mem.Allocator, io: std.Io, file: std.Io.File) !zmnet.Scorer {
+    var header: [3]f32 = undefined;
+    const header_bytes = std.mem.asBytes(&header);
+    var meta: [16]u8 = undefined;
+
+    var offset: u64 = 0;
+    if (try file.readPositionalAll(io, header_bytes, offset) != header_bytes.len) return error.InvalidFile;
+    offset += header_bytes.len;
+    if (try file.readPositionalAll(io, &meta, offset) != meta.len) return error.InvalidFile;
+    offset += meta.len;
+
+    const count: usize = @intCast(std.mem.readInt(u64, meta[0..8], .little));
+    const len: usize = @intCast(std.mem.readInt(u64, meta[8..16], .little));
+    if (count > len) return error.InvalidFile;
+
+    const keys = try allocator.alloc(?zmnet.Word, len);
+    errdefer allocator.free(keys);
+    const data = try allocator.alloc(f32, len);
+    errdefer allocator.free(data);
+
+    const keys_bytes = std.mem.sliceAsBytes(keys);
+    const data_bytes = std.mem.sliceAsBytes(data);
+    if (try file.readPositionalAll(io, keys_bytes, offset) != keys_bytes.len) return error.InvalidFile;
+    offset += keys_bytes.len;
+    if (try file.readPositionalAll(io, data_bytes, offset) != data_bytes.len) return error.InvalidFile;
+
+    return .{
+        .weights = .{ .keys = keys, .data = data, .count = count },
+        .bias = header[0],
+        .negative_weight = header[1],
+        .positive_weight = header[2],
+    };
 }

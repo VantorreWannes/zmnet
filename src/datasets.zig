@@ -37,6 +37,8 @@ pub fn ValueDataset(comptime Value: type) type {
         }
 
         pub fn split(self: Self, allocator: std.mem.Allocator, random: std.Random, train_percent: u8) ![2]Self {
+            random.shuffle(Entry, self.entries.items);
+
             var training_dataset = Self.init();
             errdefer training_dataset.deinit(allocator);
             var test_dataset = Self.init();

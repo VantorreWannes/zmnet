@@ -71,7 +71,7 @@ pub const Parameters = struct {
     }
 };
 
-const FindingConfig = struct {
+pub const FindingConfig = struct {
     name: []u8,
     folder: std.Io.Dir,
     import: std.Io.File,
@@ -106,7 +106,7 @@ const FindingConfig = struct {
     }
 };
 
-const TrainingConfig = struct {
+pub const TrainingConfig = struct {
     name: []u8,
     positive: std.Io.Dir,
     negative: std.Io.Dir,

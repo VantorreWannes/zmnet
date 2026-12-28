@@ -14,7 +14,7 @@ pub fn NumberHasher(comptime Data: type, comptime Hash: type, comptime seed: Dat
         @compileError("Hash bit size must not exceed Data bit size");
 
     return struct {
-        const PRIME: Data = fibonacciPrime(@bitSizeOf(Data)) ^ (seed | 1);
+        const PRIME: Data = (fibonacciPrime(@bitSizeOf(Data)) ^ seed) | 1;
         const SHIFT = @bitSizeOf(Data) - @bitSizeOf(Hash);
 
         pub inline fn hash(data: Data) Hash {

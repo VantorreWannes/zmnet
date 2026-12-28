@@ -33,7 +33,7 @@ pub fn ScoringModel(comptime Word: type) type {
                 1.0;
             return .{ .weights = try Weights.initWithCapacity(
                 allocator,
-                std.math.maxInt(u21),
+                std.math.maxInt(u18),
             ), .bias = 0.0, .negative_weight = negative_weight, .positive_weight = positive_weight };
         }
 
@@ -42,35 +42,35 @@ pub fn ScoringModel(comptime Word: type) type {
             self.* = undefined;
         }
 
-        pub inline fn score(self: Self, sample: Embedding) f32 {
+        pub inline fn score(self: Self, sample: *const Embedding) f32 {
             return sample.dotWith(&self.weights) + self.bias;
         }
 
-        pub inline fn learnPositive(self: *Self, allocator: std.mem.Allocator, sample: Embedding) !void {
+        pub inline fn learnPositive(self: *Self, allocator: std.mem.Allocator, sample: *const Embedding) !void {
             return self.learn(allocator, sample, 1.0, self.positive_weight);
         }
 
-        pub inline fn learnNegative(self: *Self, allocator: std.mem.Allocator, sample: Embedding) !void {
+        pub inline fn learnNegative(self: *Self, allocator: std.mem.Allocator, sample: *const Embedding) !void {
             return self.learn(allocator, sample, -1.0, self.negative_weight);
         }
 
         fn learn(
             self: *Self,
             allocator: std.mem.Allocator,
-            sample: Embedding,
+            sample: *const Embedding,
             sign: f32,
             class_weight: f32,
         ) !void {
             const margin = 1.0 - sign * self.score(sample);
             if (margin <= 0.0) return;
 
-            const norm_squared = if (sample.norm_squared > 0.0) sample.norm_squared else 1.0;
+            const norm_squared = if (sample.norm_squared > 0.0) sample.norm_squared + 1.0 else 1.0;
             const step = @min(1.0, margin / norm_squared) * class_weight * sign;
 
             try self.applyStep(allocator, sample, step);
         }
 
-        inline fn applyStep(self: *Self, allocator: std.mem.Allocator, sample: Embedding, step: f32) !void {
+        inline fn applyStep(self: *Self, allocator: std.mem.Allocator, sample: *const Embedding, step: f32) !void {
             for (sample.counts.keys, sample.counts.data) |maybe_key, val| {
                 const key = maybe_key orelse continue;
                 const old = self.weights.get(key) orelse 0.0;

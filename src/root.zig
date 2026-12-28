@@ -11,9 +11,12 @@ pub const Word = u32;
 pub const Embedding = embeddings.FileEmbedding(Word);
 pub const Scorer = models.ScoringModel(Word);
 pub const Dataset = datasets.ValueDataset([]const u8);
+pub const Entry = Dataset.Entry;
 pub const Label = datasets.Label;
 pub const Parameters = configs.Parameters;
 pub const Config = configs.Config;
+pub const TrainingConfig = configs.TrainingConfig;
+pub const FindingConfig = configs.FindingConfig;
 
 test {
     std.testing.refAllDecls(hashers);

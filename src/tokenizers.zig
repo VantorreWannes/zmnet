@@ -1,5 +1,5 @@
 const std = @import("std");
- 
+
 inline fn isUnsignedInt(comptime Type: type) bool {
     const info = @typeInfo(Type);
     return info == .int and info.int.signedness == .unsigned;
@@ -23,7 +23,7 @@ pub fn WordTokenizer(comptime Word: type) type {
         pub inline fn next(self: *Self) ?Word {
             if (self.index + word_size > self.data.len) return null;
             const word_bytes = self.data[self.index..][0..word_size];
-            self.index += word_size;
+            self.index += 1;
             return std.mem.readInt(Word, word_bytes, .native);
         }
 
