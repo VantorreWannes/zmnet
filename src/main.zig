@@ -31,6 +31,8 @@ pub fn main(init: std.process.Init) !void {
             const random = prng.random();
 
             const datasets = try path_dataset.split(allocator, random, 80);
+            var training_dataset = datasets[0];
+            var testing_dataset = datasets[1];
 
             var scorer = if (cfg.import) |file|
                 try importScorer(allocator, io, file)
@@ -40,10 +42,10 @@ pub fn main(init: std.process.Init) !void {
 
             for (0..zmnet.epochs) |epoch| {
                 std.debug.print("Epoch: {d}\n", .{epoch + 1});
-                random.shuffle(zmnet.Entry, datasets[0].entries.items);
-                try learnEpoch(allocator, io, cfg, &scorer, datasets[0].entries.items);
-                random.shuffle(zmnet.Entry, datasets[1].entries.items);
-                const matrix = try testEpoch(allocator, io, cfg, &scorer, datasets[1].entries.items);
+                training_dataset.shuffle(random);
+                testing_dataset.shuffle(random);
+                try learnEpoch(allocator, io, cfg, &scorer, &training_dataset);
+                const matrix = try testEpoch(allocator, io, cfg, &scorer, &testing_dataset);
                 std.debug.print("\n", .{});
                 std.debug.print("True Positives: {d}\n", .{matrix.true_positive});
                 std.debug.print("False Positives: {d}\n", .{matrix.false_positive});
@@ -88,9 +90,9 @@ fn learnEmbedding(allocator: std.mem.Allocator, scorer: *zmnet.Scorer, embedding
     }
 }
 
-fn learnEpoch(allocator: std.mem.Allocator, io: std.Io, cfg: zmnet.TrainingConfig, scorer: *zmnet.Scorer, entries: []const zmnet.Entry) !void {
+fn learnEpoch(allocator: std.mem.Allocator, io: std.Io, cfg: zmnet.TrainingConfig, scorer: *zmnet.Scorer, dataset: *const zmnet.Dataset) !void {
     var total: usize = 0;
-    for (entries) |entry| {
+    for (dataset.items()) |entry| {
         total += 1;
         const directory = switch (entry.label) {
             .positive => cfg.positive,
@@ -137,9 +139,9 @@ pub const ConfusionMatrix = struct {
     }
 };
 
-pub fn testEpoch(allocator: std.mem.Allocator, io: std.Io, cfg: zmnet.TrainingConfig, scorer: *zmnet.Scorer, entries: []const zmnet.Entry) !ConfusionMatrix {
+pub fn testEpoch(allocator: std.mem.Allocator, io: std.Io, cfg: zmnet.TrainingConfig, scorer: *zmnet.Scorer, dataset: *const zmnet.Dataset) !ConfusionMatrix {
     var matrix = ConfusionMatrix.init();
-    for (entries) |entry| {
+    for (dataset.items()) |entry| {
         const directory = switch (entry.label) {
             .positive => cfg.positive,
             .negative => cfg.negative,

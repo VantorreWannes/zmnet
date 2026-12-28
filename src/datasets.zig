@@ -36,9 +36,15 @@ pub fn ValueDataset(comptime Value: type) type {
             try self.entries.append(allocator, .{ .value = value, .label = label });
         }
 
-        pub fn split(self: Self, allocator: std.mem.Allocator, random: std.Random, train_percent: u8) ![2]Self {
+        pub fn shuffle(self: *Self, random: std.Random) void {
             random.shuffle(Entry, self.entries.items);
+        }
 
+        pub fn items(self: *const Self) []const Entry {
+            return self.entries.items;
+        }
+
+        pub fn split(self: Self, allocator: std.mem.Allocator, random: std.Random, train_percent: u8) ![2]Self {
             var training_dataset = Self.init();
             errdefer training_dataset.deinit(allocator);
             var test_dataset = Self.init();
