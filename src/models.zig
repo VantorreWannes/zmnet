@@ -65,7 +65,7 @@ pub fn ScoringModel(comptime Word: type) type {
             if (margin <= 0.0) return;
 
             const norm_squared = if (sample.norm_squared > 0.0) sample.norm_squared + 1.0 else 1.0;
-            const step = @min(1.0, margin / norm_squared) * class_weight * sign;
+            const step = @min(0.1, margin / norm_squared) * class_weight * sign;
 
             try self.applyStep(allocator, sample, step);
         }

@@ -3,22 +3,21 @@ const std = @import("std");
 pub fn NumberHasher(comptime Data: type, comptime Hash: type, comptime seed: Data) type {
     const data_info = @typeInfo(Data);
     const hash_info = @typeInfo(Hash);
-    const data_size = @bitSizeOf(Data);
     const hash_size = @bitSizeOf(Hash);
 
     if (data_info != .int or data_info.int.signedness != .unsigned)
         @compileError("NumberHasher requires an unsigned integer Data type, got: " ++ @typeName(Data));
     if (hash_info != .int or hash_info.int.signedness != .unsigned)
         @compileError("NumberHasher requires an unsigned integer Hash type, got: " ++ @typeName(Hash));
-    if (hash_size > data_size)
-        @compileError("Hash bit size must not exceed Data bit size");
 
     return struct {
-        const PRIME: Data = (fibonacciPrime(@bitSizeOf(Data)) ^ seed) | 1;
-        const SHIFT = @bitSizeOf(Data) - @bitSizeOf(Hash);
+        const PRIME: Hash = (fibonacciPrime(hash_size) ^ @as(Hash, seed)) | 1;
+        const SHIFT = hash_size - hash_size;
 
         pub inline fn hash(data: Data) Hash {
-            return @truncate((data *% PRIME) >> SHIFT);
+            const mixed = @as(Hash, data) *% PRIME;
+            const spread = if (hash_size >= 2) mixed ^ (mixed >> (hash_size / 2)) else mixed;
+            return @truncate(spread >> SHIFT);
         }
 
         fn fibonacciPrime(comptime bits: comptime_int) comptime_int {

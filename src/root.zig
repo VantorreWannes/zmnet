@@ -7,7 +7,8 @@ const models = @import("models.zig");
 const datasets = @import("datasets.zig");
 const configs = @import("configs.zig");
 
-pub const Word = u32;
+pub const epochs = 5;
+pub const Word = u16;
 pub const Embedding = embeddings.FileEmbedding(Word);
 pub const Scorer = models.ScoringModel(Word);
 pub const Dataset = datasets.ValueDataset([]const u8);

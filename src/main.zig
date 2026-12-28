@@ -38,16 +38,20 @@ pub fn main(init: std.process.Init) !void {
                 try zmnet.Scorer.init(allocator, positive_paths.len, negative_paths.len);
             defer scorer.deinit(allocator);
 
-            std.debug.print("Training: ...\r", .{});
-
-            try learnEpoch(allocator, io, cfg, &scorer, datasets[0].entries.items);
+            for (0..zmnet.epochs) |epoch| {
+                std.debug.print("Epoch: {d}\n", .{epoch + 1});
+                random.shuffle(zmnet.Entry, datasets[0].entries.items);
+                try learnEpoch(allocator, io, cfg, &scorer, datasets[0].entries.items);
+                random.shuffle(zmnet.Entry, datasets[1].entries.items);
+                const matrix = try testEpoch(allocator, io, cfg, &scorer, datasets[1].entries.items);
+                std.debug.print("\n", .{});
+                std.debug.print("True Positives: {d}\n", .{matrix.true_positive});
+                std.debug.print("False Positives: {d}\n", .{matrix.false_positive});
+                std.debug.print("True Negatives: {d}\n", .{matrix.true_negative});
+                std.debug.print("False Negatives: {d}\n", .{matrix.false_negative});
+                std.debug.print("\n", .{});
+            }
             if (cfg.@"export") |file| try exportScorer(io, file, &scorer);
-            std.debug.print("Testing: ...\r", .{});
-            const matrix = try testEpoch(allocator, io, cfg, &scorer, datasets[1].entries.items);
-            std.debug.print("True Positives: {d}\n", .{matrix.true_positive});
-            std.debug.print("False Positives: {d}\n", .{matrix.false_positive});
-            std.debug.print("True Negatives: {d}\n", .{matrix.true_negative});
-            std.debug.print("False Negatives: {d}\n", .{matrix.false_negative});
         },
         .finding => {},
     }
@@ -85,7 +89,9 @@ fn learnEmbedding(allocator: std.mem.Allocator, scorer: *zmnet.Scorer, embedding
 }
 
 fn learnEpoch(allocator: std.mem.Allocator, io: std.Io, cfg: zmnet.TrainingConfig, scorer: *zmnet.Scorer, entries: []const zmnet.Entry) !void {
+    var total: usize = 0;
     for (entries) |entry| {
+        total += 1;
         const directory = switch (entry.label) {
             .positive => cfg.positive,
             .negative => cfg.negative,
@@ -93,7 +99,9 @@ fn learnEpoch(allocator: std.mem.Allocator, io: std.Io, cfg: zmnet.TrainingConfi
         var embedding = try embedFile(allocator, io, directory, entry.value);
         defer embedding.deinit(allocator);
         try learnEmbedding(allocator, scorer, &embedding, entry.label);
+        if (total % 10 == 0) std.debug.print("Trained files: {d}\r", .{total});
     }
+    std.debug.print("Trained files: {d}\n", .{total});
 }
 
 pub const ConfusionMatrix = struct {
@@ -109,6 +117,10 @@ pub const ConfusionMatrix = struct {
             .false_negative = 0,
             .true_positive = 0,
         };
+    }
+
+    pub fn total(self: *const ConfusionMatrix) usize {
+        return self.false_negative + self.false_positive + self.true_negative + self.true_positive;
     }
 
     pub fn record(self: *ConfusionMatrix, actual: zmnet.Label, predicted: zmnet.Label) void {
@@ -137,7 +149,9 @@ pub fn testEpoch(allocator: std.mem.Allocator, io: std.Io, cfg: zmnet.TrainingCo
         const score = scorer.score(&embedding);
         const predicted_label = if (score > 0.0) zmnet.Label.positive else zmnet.Label.negative;
         matrix.record(entry.label, predicted_label);
+        if (matrix.total() % 10 == 0) std.debug.print("Tested files: {d}\r", .{matrix.total()});
     }
+    std.debug.print("\n", .{});
     return matrix;
 }
 
