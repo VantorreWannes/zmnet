@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const Parameters = struct {
+pub const Parameters = struct {
     name: ?[]u8,
     mode: ?[]u8,
     folder: ?[]u8,

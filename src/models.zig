@@ -32,7 +32,8 @@ pub fn ScoringModel(comptime Word: type) type {
             else
                 1.0;
             return .{ .weights = try Weights.initWithCapacity(
-                allocator, std.math.maxInt(u21),
+                allocator,
+                std.math.maxInt(u21),
             ), .bias = 0.0, .negative_weight = negative_weight, .positive_weight = positive_weight };
         }
 
@@ -45,11 +46,11 @@ pub fn ScoringModel(comptime Word: type) type {
             return sample.dotWith(&self.weights) + self.bias;
         }
 
-        pub inline fn learnPositive(self: *Self, allocator: std.mem.Allocator, sample: Embedding) !bool {
+        pub inline fn learnPositive(self: *Self, allocator: std.mem.Allocator, sample: Embedding) !void {
             return self.learn(allocator, sample, 1.0, self.positive_weight);
         }
 
-        pub inline fn learnNegative(self: *Self, allocator: std.mem.Allocator, sample: Embedding) !bool {
+        pub inline fn learnNegative(self: *Self, allocator: std.mem.Allocator, sample: Embedding) !void {
             return self.learn(allocator, sample, -1.0, self.negative_weight);
         }
 
@@ -59,15 +60,14 @@ pub fn ScoringModel(comptime Word: type) type {
             sample: Embedding,
             sign: f32,
             class_weight: f32,
-        ) !bool {
+        ) !void {
             const margin = 1.0 - sign * self.score(sample);
-            if (margin <= 0.0) return false;
+            if (margin <= 0.0) return;
 
             const norm_squared = if (sample.norm_squared > 0.0) sample.norm_squared else 1.0;
             const step = @min(1.0, margin / norm_squared) * class_weight * sign;
 
             try self.applyStep(allocator, sample, step);
-            return true;
         }
 
         inline fn applyStep(self: *Self, allocator: std.mem.Allocator, sample: Embedding, step: f32) !void {
