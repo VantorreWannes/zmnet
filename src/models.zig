@@ -43,7 +43,7 @@ pub fn ScoringModel(comptime Word: type) type {
             self.* = undefined;
         }
 
-        pub inline fn score(self: Self, sample: *const Embedding) f32 {
+        pub inline fn score(self: *const Self, sample: *const Embedding) f32 {
             return sample.dotWith(&self.weights) + self.bias;
         }
 
@@ -54,11 +54,11 @@ pub fn ScoringModel(comptime Word: type) type {
             };
         }
 
-        pub fn embeddingStep(self: *Self, sample: *const Embedding, label: datasets.Label) !void {
+        pub fn embeddingStep(self: *const Self, sample: *const Embedding, label: datasets.Label) ?f32 {
             const class_weight = self.labelWeight(label);
             const sign = label.toFloat();
             const margin = 1.0 - sign * self.score(sample);
-            if (margin <= 0.0) return;
+            if (margin <= 0.0) return null;
 
             const norm_squared = if (sample.norm_squared > 0.0) sample.norm_squared + 1.0 else 1.0;
             return @min(0.1, margin / norm_squared) * class_weight * sign;
