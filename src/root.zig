@@ -5,6 +5,7 @@ const tokenizers = @import("tokenizers.zig");
 const embeddings = @import("embeddings.zig");
 const models = @import("models.zig");
 const datasets = @import("datasets.zig");
+const configs = @import("configs.zig");
 
 pub const Word = u32;
 pub const Embedding = embeddings.FileEmbedding(Word);
@@ -19,4 +20,5 @@ test {
     std.testing.refAllDecls(embeddings);
     std.testing.refAllDecls(models);
     std.testing.refAllDecls(datasets);
+    std.testing.refAllDecls(configs);
 }
