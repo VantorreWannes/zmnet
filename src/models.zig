@@ -1,6 +1,7 @@
 const std = @import("std");
 const embeddings = @import("embeddings.zig");
 const hashmaps = @import("hashmaps.zig");
+const datasets = @import("datasets.zig");
 
 fn isUnsignedInt(comptime Type: type) bool {
     const info = @typeInfo(Type);
@@ -46,31 +47,24 @@ pub fn ScoringModel(comptime Word: type) type {
             return sample.dotWith(&self.weights) + self.bias;
         }
 
-        pub inline fn learnPositive(self: *Self, allocator: std.mem.Allocator, sample: *const Embedding) !void {
-            return self.learn(allocator, sample, 1.0, self.positive_weight);
+        inline fn labelWeight(self: *const Self, label: datasets.Label) f32 {
+            return switch (label) {
+                .positive => self.positive_weight,
+                .negative => self.negative_weight,
+            };
         }
 
-        pub inline fn learnNegative(self: *Self, allocator: std.mem.Allocator, sample: *const Embedding) !void {
-            return self.learn(allocator, sample, -1.0, self.negative_weight);
-        }
-
-        fn learn(
-            self: *Self,
-            allocator: std.mem.Allocator,
-            sample: *const Embedding,
-            sign: f32,
-            class_weight: f32,
-        ) !void {
+        pub fn embeddingStep(self: *Self, sample: *const Embedding, label: datasets.Label) !void {
+            const class_weight = self.labelWeight(label);
+            const sign = label.toFloat();
             const margin = 1.0 - sign * self.score(sample);
             if (margin <= 0.0) return;
 
             const norm_squared = if (sample.norm_squared > 0.0) sample.norm_squared + 1.0 else 1.0;
-            const step = @min(0.1, margin / norm_squared) * class_weight * sign;
-
-            try self.applyStep(allocator, sample, step);
+            return @min(0.1, margin / norm_squared) * class_weight * sign;
         }
 
-        inline fn applyStep(self: *Self, allocator: std.mem.Allocator, sample: *const Embedding, step: f32) !void {
+        pub fn applyStep(self: *Self, allocator: std.mem.Allocator, sample: *const Embedding, step: f32) !void {
             for (sample.counts.keys, sample.counts.data) |maybe_key, val| {
                 const key = maybe_key orelse continue;
                 const old = self.weights.get(key) orelse 0.0;

@@ -4,10 +4,17 @@ pub const Label = enum {
     positive,
     negative,
 
-    pub fn fromBool(boolean: bool) Label {
+    pub inline fn fromBool(boolean: bool) Label {
         return switch (boolean) {
             true => .positive,
             false => .negative,
+        };
+    }
+
+    pub inline fn toFloat(self: Label) f32 {
+        return switch (self) {
+            .positive => 1.0,
+            .negative => -1.0,
         };
     }
 };
